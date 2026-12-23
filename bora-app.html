@@ -1,0 +1,584 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bora</title>
+<script src="https://cdn.jsdelivr.net/npm/ethers@6.13.0/dist/ethers.umd.min.js"></script>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --line: #2b333d; --ink: #e6edf3; --quiet: #8b949e;
+    --accent: #2f81f7; --accent-ink: #ffffff; --ok: #3fb950; --bad: #f85149; --warn: #d29922;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #f6f8fa; --panel: #ffffff; --line: #d0d7de; --ink: #1f2328; --quiet: #59636e;
+            --accent: #0969da; --ok: #1a7f37; --bad: #cf222e; --warn: #9a6700; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 16px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+  h1 { font-size: 22px; margin: 0; }
+  h2 { font-size: 16px; margin: 0 0 10px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  .stat b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; word-break: break-all; }
+  .stat span { color: var(--quiet); font-size: 12.5px; }
+  label { display: block; color: var(--quiet); font-size: 13px; margin: 8px 0 3px; }
+  input, select { width: 100%; padding: 9px 10px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font-size: 15px; }
+  input[type=checkbox] { width: auto; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  @media (max-width: 560px) { .row { grid-template-columns: 1fr; } }
+  button { padding: 9px 14px; border-radius: 7px; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink); font-weight: 600; font-size: 14.5px; cursor: pointer; margin-top: 10px; }
+  button.ghost { background: transparent; color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+  .tabs button { margin: 0; background: transparent; color: var(--ink); border-color: var(--line); }
+  .tabs button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .muted { color: var(--quiet); font-size: 13px; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; word-break: break-all; }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--quiet); font-weight: 500; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .preview { margin-top: 8px; padding: 8px 10px; border-left: 3px solid var(--accent); background: var(--bg); border-radius: 4px; font-size: 13.5px; }
+  .flags label { display: flex; align-items: center; gap: 8px; color: var(--ink); font-size: 14px; margin: 6px 0; }
+  details summary { cursor: pointer; font-weight: 600; }
+  .log-item { border-bottom: 1px solid var(--line); padding: 8px 0; font-size: 13.5px; }
+  .hide { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Bora</h1>
+    <div>
+      <span id="who" class="muted">Not connected</span>
+      <button id="btnConnect">Connect wallet</button>
+    </div>
+  </header>
+
+  <div id="netWarn" class="panel hide">
+    <span class="warn">You are on another network.</span> Test Bora lives on Base Sepolia.
+    <button id="btnSwitch" class="ghost">Switch to Base Sepolia</button>
+  </div>
+
+  <details class="panel" id="cfgPanel">
+    <summary>Settings</summary>
+    <label>BoraFactory address</label>
+    <input id="cfgFactory" placeholder="0x…">
+    <label>Default relay (Bora wallet)</label>
+    <input id="cfgRelay" placeholder="0x… (optional)">
+    <div class="row">
+      <div>
+        <label>Amount unit</label>
+        <select id="cfgUnit"><option value="eth">ETH</option><option value="wei">wei</option></select>
+      </div>
+      <div>
+        <label>Expected network (chainId)</label>
+        <input id="cfgChain" value="84532">
+      </div>
+    </div>
+    <button id="btnSaveCfg">Save</button>
+    <p class="muted">Saved only in this browser. The page stores no balances or links: everything is read from the chain.</p>
+  </details>
+
+  <section id="noWallet" class="panel hide">
+    <h2>You don't have a Bora wallet yet</h2>
+    <p class="muted">A contract of your own (a clone) is created in your name. Its address will be:</p>
+    <p class="mono" id="predicted">…</p>
+    <button id="btnCreate">Create my wallet</button>
+  </section>
+
+  <section id="walletPanel" class="hide">
+    <div class="panel">
+      <h2>My wallet <span class="mono muted" id="myWallet"></span></h2>
+      <div class="grid">
+        <div class="stat"><span>B · available</span><b id="sB">–</b></div>
+        <div class="stat"><span>B' · to distribute</span><b id="sBp">–</b></div>
+        <div class="stat"><span>V · target</span><b id="sV">–</b></div>
+        <div class="stat"><span>Left to recover (V − B)</span><b id="sGap">–</b></div>
+        <div class="stat"><span>Public rate</span><b id="sRate">–</b></div>
+        <div class="stat"><span>Total Lo · total Li</span><b id="sLoLi">–</b></div>
+        <div class="stat"><span>Distribution threshold</span><b id="sThr">–</b></div>
+        <div class="stat"><span>Emitters</span><b id="sEm">–</b></div>
+      </div>
+      <p id="sCheck" class="muted"></p>
+      <div class="flags">
+        <label><input type="checkbox" id="fBVT"> I accept BVT</label>
+        <label><input type="checkbox" id="fRelay"> I accept being a transit relay</label>
+        <label><input type="checkbox" id="fExt"> I accept being a relay for external payments</label>
+      </div>
+      <button id="btnRefresh" class="ghost">Refresh</button>
+    </div>
+
+    <div class="panel">
+      <div class="tabs" id="tabs">
+        <button data-t="pay" class="on">Pay</button>
+        <button data-t="ext">External payment</button>
+        <button data-t="dep">Deposit</button>
+        <button data-t="wd">Withdraw</button>
+        <button data-t="dist">Pending distribution</button>
+      </div>
+
+      <div data-p="pay">
+        <label>Destination (Bora wallet, or its owner's account)</label>
+        <input id="payTo" placeholder="0x…">
+        <div class="row">
+          <div><label>Amount</label><input id="payAmt" value="0.001"></div>
+          <div><label>Voluntary rate (%)</label><input id="payRate" value="10"></div>
+        </div>
+        <label><input type="checkbox" id="payViaOn"> Route through a relay</label>
+        <input id="payVia" class="hide" placeholder="0x… relay">
+        <label>Gas surcharge for the relay or the receiver (optional)</label>
+        <input id="payGas" value="0">
+        <div class="preview" id="payPrev">Enter a destination and an amount.</div>
+        <button id="btnPay">Pay</button>
+      </div>
+
+      <div data-p="ext" class="hide">
+        <label>External relay (Bora wallet that accepts external payments)</label>
+        <input id="extRelay" placeholder="0x…">
+        <label>Receiving external address</label>
+        <input id="extTo" placeholder="0x…">
+        <div class="row">
+          <div><label>Amount</label><input id="extAmt" value="0.001"></div>
+          <div><label>Voluntary rate (%)</label><input id="extRate" value="10"></div>
+        </div>
+        <label>Gas surcharge for the relay (optional)</label>
+        <input id="extGas" value="0">
+        <div class="preview" id="extPrev"></div>
+        <button id="btnExt">Pay outside</button>
+      </div>
+
+      <div data-p="dep" class="hide">
+        <label>Amount to deposit from your account</label>
+        <input id="depAmt" value="0.01">
+        <button id="btnDep">Deposit</button>
+      </div>
+
+      <div data-p="wd" class="hide">
+        <label>Amount to withdraw to your account (max: B)</label>
+        <input id="wdAmt" value="0">
+        <button id="btnWd">Withdraw</button>
+      </div>
+
+      <div data-p="dist" class="hide">
+        <label>Wallet with a pending distribution (empty = mine)</label>
+        <input id="distWallet" placeholder="0x…">
+        <p class="muted" id="distInfo"></p>
+        <button id="btnDist">Distribute</button>
+        <p class="muted">The caller pays the gas; the reward goes to your wallet.</p>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Who collects from my B' (emitters)</h2>
+      <table>
+        <thead><tr><th>Wallet</th><th class="num">Li</th><th class="num">Paid rate</th><th class="num">Credited rate</th></tr></thead>
+        <tbody id="emTable"><tr><td colspan="4" class="muted">–</td></tr></tbody>
+      </table>
+      <h2 style="margin-top:14px">Who owes me recovery (my Lo)</h2>
+      <table>
+        <thead><tr><th>Wallet</th><th class="num">Lo</th></tr></thead>
+        <tbody id="loTable"><tr><td colspan="2" class="muted">–</td></tr></tbody>
+      </table>
+      <p class="muted">Lo links are rebuilt from the events of your sends. If the node limits the search, some may be missing.</p>
+    </div>
+
+    <div class="panel">
+      <h2>Transactions in this session</h2>
+      <div id="log"><p class="muted">Gas used, cost and events of each transaction appear here.</p></div>
+    </div>
+
+    <details class="panel">
+      <summary>How it works</summary>
+      <p><b>B</b> is your available ETH. <b>B'</b> holds fees others paid you, which are distributed among those who paid you before. <b>V</b> is your target: what you would have if you recovered the whole base of your payments. Through distributions, B moves towards V.</p>
+      <p><b>Voluntary rate.</b> On top of the amount you pay a fee. That fee does not leave the network: it goes to those who paid your destination before. Later, those who pay that destination return part to you, in proportion to what your fees gave the others.</p>
+      <p><b>BVT.</b> If you and the destination both accept it and your V is lower, the payment is BVT: the rate is capped at the destination's public rate and the V target moves towards you.</p>
+      <p><b>Relay.</b> A relay passes the whole payment on. If it has its own base to recover, it collects part of the distributions that pass through it. An external relay pays addresses outside Bora and takes twice its rate on the fee.</p>
+    </details>
+  </section>
+</main>
+
+<script>
+const WALLET_ABI = [
+  "function owner() view returns (address)",
+  "function B() view returns (uint256)",
+  "function Bp() view returns (uint256)",
+  "function V() view returns (int256)",
+  "function sumLo() view returns (uint256)",
+  "function sumLi() view returns (uint256)",
+  "function rateAcum() view returns (uint256)",
+  "function threshold() view returns (uint256)",
+  "function emisoresCount() view returns (uint256)",
+  "function emisores(uint256) view returns (address)",
+  "function n(address) view returns (int256)",
+  "function rin(address) view returns (uint256)",
+  "function rcred(address) view returns (uint256)",
+  "function consentBVT() view returns (bool)",
+  "function acceptRelay() view returns (bool)",
+  "function acceptExternal() view returns (bool)",
+  "function _distributing() view returns (bool)",
+  "function deposit() payable",
+  "function withdraw(uint256 amt)",
+  "function setConsentBVT(bool c)",
+  "function setAcceptRelay(bool a)",
+  "function setAcceptExternal(bool a)",
+  "function send(address to, uint256 amount, uint256 feeBps0, address via, uint256 gasSur)",
+  "function sendExternal(address relay, address to, uint256 amount, uint256 feeBps0, uint256 gasSur)",
+  "function distribute(address payee)",
+  "event Deposited(uint256 amount)",
+  "event Withdrawn(uint256 amount)",
+  "event Sent(address indexed to, uint256 amount, uint256 rate, uint256 fee, uint256 inn, bool bvt, address via)",
+  "event ExternalSent(address indexed relay, address indexed to, uint256 amount, uint256 rate, uint256 fee)",
+  "event ExternalPaid(address indexed src, address indexed to, uint256 amount, uint256 cut)",
+  "event Relayed(address indexed src, address indexed to, uint256 amount, uint256 fee)",
+  "event ShareSent(address indexed emisor, uint256 share, bool byCredit)",
+  "event ShareReceived(address indexed from, uint256 share, uint256 toB, uint256 toBp)",
+  "event Credited(address indexed emisor, uint256 credit, uint256 newRate)",
+  "event Distributed(uint256 pool, uint256 processed, uint256 reward, bool byCredit)",
+  "event FlagsChanged(bool consentBVT, bool acceptRelay, bool acceptExternal)"
+];
+const FACTORY_ABI = [
+  "function walletOf(address) view returns (address)",
+  "function predictWallet(address) view returns (address)",
+  "function createWallet() returns (address)",
+  "event WalletCreated(address indexed owner, address indexed wallet)"
+];
+const ZERO = ethers.ZeroAddress;
+const ONE = 10n ** 18n;
+const wIface = new ethers.Interface(WALLET_ABI);
+const fIface = new ethers.Interface(FACTORY_ABI);
+const $ = id => document.getElementById(id);
+
+let provider, signer, account, factory, wallet, myWalletAddr, state = {};
+
+// ---------- settings ----------
+const cfg = {
+  get(k, d) { try { return localStorage.getItem("bora." + k) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem("bora." + k, v); } catch {} }
+};
+function loadCfg() {
+  $("cfgFactory").value = cfg.get("factory", "");
+  $("cfgRelay").value = cfg.get("relay", "");
+  $("cfgUnit").value = cfg.get("unit", "eth");
+  $("cfgChain").value = cfg.get("chain", "84532");
+  $("payVia").value = $("cfgRelay").value;
+  $("extRelay").value = $("cfgRelay").value;
+  if (!$("cfgFactory").value) $("cfgPanel").open = true;
+}
+$("btnSaveCfg").onclick = async () => {
+  cfg.set("factory", $("cfgFactory").value.trim());
+  cfg.set("relay", $("cfgRelay").value.trim());
+  cfg.set("unit", $("cfgUnit").value);
+  cfg.set("chain", $("cfgChain").value.trim());
+  loadCfg();
+  if (signer) await boot();
+};
+const unit = () => $("cfgUnit").value;
+
+// ---------- formatting ----------
+function fmt(x) {
+  const v = BigInt(x);
+  if (unit() === "wei") return v.toString();
+  const neg = v < 0n, a = neg ? -v : v;
+  let s = ethers.formatEther(a);
+  if (s.includes(".")) s = s.replace(/0+$/, "").replace(/\.$/, "");
+  return (neg ? "−" : "") + s + " ETH";
+}
+function parseAmt(s) {
+  s = String(s).trim().replace(",", ".");
+  if (!s) return 0n;
+  return unit() === "wei" ? BigInt(s) : ethers.parseEther(s);
+}
+const pct = bps => (Number(bps) / 100).toLocaleString("en", { maximumFractionDigits: 2 }) + "%";
+const pctOne = x => (Number(x * 10000n / ONE) / 100).toLocaleString("en", { maximumFractionDigits: 2 }) + "%";
+const short = a => a ? a.slice(0, 6) + "…" + a.slice(-4) : "";
+const toBps = s => Math.round(parseFloat(String(s).replace(",", ".")) * 100);
+function errMsg(e) {
+  return e?.reason || e?.shortMessage || e?.info?.error?.message || e?.message || String(e);
+}
+
+// ---------- connection ----------
+$("btnConnect").onclick = async () => {
+  if (!window.ethereum) {
+    alertLog("No wallet in this browser. Open the page with MetaMask or Rabby installed, or from their in-app browser on mobile.");
+    return;
+  }
+  provider = new ethers.BrowserProvider(window.ethereum);
+  await provider.send("eth_requestAccounts", []);
+  window.ethereum.on?.("accountsChanged", () => location.reload());
+  window.ethereum.on?.("chainChanged", () => location.reload());
+  await boot();
+};
+
+$("btnSwitch").onclick = async () => {
+  const id = "0x" + Number($("cfgChain").value).toString(16);
+  try {
+    await window.ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: id }] });
+  } catch (e) {
+    if (e.code === 4902 && Number($("cfgChain").value) === 84532) {
+      await window.ethereum.request({ method: "wallet_addEthereumChain", params: [{
+        chainId: id, chainName: "Base Sepolia", nativeCurrency: { name: "ETH", symbol: "ETH", decimals: 18 },
+        rpcUrls: ["https://sepolia.base.org"], blockExplorerUrls: ["https://sepolia.basescan.org"] }] });
+    } else alertLog(errMsg(e));
+  }
+};
+
+async function boot() {
+  signer = await provider.getSigner();
+  account = await signer.getAddress();
+  const net = await provider.getNetwork();
+  $("who").textContent = short(account);
+  $("btnConnect").textContent = "Connected";
+  $("netWarn").classList.toggle("hide", String(net.chainId) === $("cfgChain").value);
+  const fAddr = $("cfgFactory").value.trim();
+  if (!ethers.isAddress(fAddr)) { $("cfgPanel").open = true; alertLog("The BoraFactory address is missing in Settings."); return; }
+  factory = new ethers.Contract(fAddr, FACTORY_ABI, signer);
+  myWalletAddr = await factory.walletOf(account);
+  if (myWalletAddr === ZERO) {
+    $("noWallet").classList.remove("hide");
+    $("walletPanel").classList.add("hide");
+    $("predicted").textContent = await factory.predictWallet(account);
+    return;
+  }
+  $("noWallet").classList.add("hide");
+  $("walletPanel").classList.remove("hide");
+  $("myWallet").textContent = myWalletAddr;
+  wallet = new ethers.Contract(myWalletAddr, WALLET_ABI, signer);
+  await refresh();
+}
+
+$("btnCreate").onclick = () => runTx("Create wallet", () => factory.createWallet(), boot);
+
+// ---------- state ----------
+async function readWallet(addr) {
+  const c = new ethers.Contract(addr, WALLET_ABI, provider);
+  const [owner, B, Bp, V, sumLo, sumLi, rate, thr, em, bvt, rel, ext, bal] = await Promise.all([
+    c.owner(), c.B(), c.Bp(), c.V(), c.sumLo(), c.sumLi(), c.rateAcum(), c.threshold(),
+    c.emisoresCount(), c.consentBVT(), c.acceptRelay(), c.acceptExternal(), provider.getBalance(addr)
+  ]);
+  return { c, owner, B, Bp, V, sumLo, sumLi, rate, thr, em, bvt, rel, ext, bal };
+}
+
+async function refresh() {
+  if (!wallet) return;
+  const s = await readWallet(myWalletAddr);
+  state = s;
+  $("sB").textContent = fmt(s.B);
+  $("sBp").textContent = fmt(s.Bp);
+  $("sV").textContent = fmt(s.V);
+  const gap = s.V - s.B;
+  $("sGap").textContent = gap > 0n ? fmt(gap) : "0";
+  $("sRate").textContent = pct(s.rate);
+  $("sLoLi").textContent = fmt(s.sumLo) + " · " + fmt(s.sumLi);
+  $("sThr").textContent = fmt(s.thr);
+  $("sEm").textContent = s.em.toString();
+  const okBal = s.bal === s.B + s.Bp;
+  $("sCheck").innerHTML = okBal
+    ? `<span class="ok">Contract ETH = B + B' (${fmt(s.bal)})</span>`
+    : `<span class="bad">Contract ETH (${fmt(s.bal)}) differs from B + B' (${fmt(s.B + s.Bp)})</span>`;
+  $("fBVT").checked = s.bvt; $("fRelay").checked = s.rel; $("fExt").checked = s.ext;
+  $("distInfo").textContent = `My B' ${fmt(s.Bp)} · threshold ${fmt(s.thr)}`;
+  await Promise.all([loadEmisores(s), loadLo()]);
+  previewPay(); previewExt();
+}
+$("btnRefresh").onclick = refresh;
+
+async function loadEmisores(s) {
+  const n = Number(s.em);
+  if (n === 0) { $("emTable").innerHTML = `<tr><td colspan="4" class="muted">Nobody has Li towards you yet.</td></tr>`; return; }
+  const rows = [];
+  for (let i = 0; i < Math.min(n, 60); i++) {
+    const e = await s.c.emisores(i);
+    const [li, rin, rcred] = await Promise.all([s.c.n(e), s.c.rin(e), s.c.rcred(e)]);
+    rows.push(`<tr><td class="mono">${e}</td><td class="num">${fmt(-li)}</td><td class="num">${pctOne(rin)}</td><td class="num">${rcred > 0n ? pctOne(rcred) : "no credit"}</td></tr>`);
+  }
+  $("emTable").innerHTML = rows.join("");
+}
+
+async function loadLo() {
+  try {
+    const created = await factory.queryFilter(factory.filters.WalletCreated(account), 0);
+    const from = created.length ? created[0].blockNumber : 0;
+    const logs = await provider.getLogs({ address: myWalletAddr, fromBlock: from, toBlock: "latest" });
+    const cps = new Set();
+    for (const l of logs) {
+      try {
+        const p = wIface.parseLog(l);
+        if (p?.name === "Sent") cps.add(p.args.via !== ZERO ? p.args.via : p.args.to);
+        if (p?.name === "ExternalSent") cps.add(p.args.relay);
+      } catch {}
+    }
+    const rows = [];
+    for (const cp of cps) {
+      const v = await wallet.n(cp);
+      if (v > 0n) rows.push(`<tr><td class="mono">${cp}</td><td class="num">${fmt(v)}</td></tr>`);
+    }
+    $("loTable").innerHTML = rows.length ? rows.join("") : `<tr><td colspan="2" class="muted">You have no pending Lo.</td></tr>`;
+  } catch (e) {
+    $("loTable").innerHTML = `<tr><td colspan="2" class="muted">Could not read the events: ${errMsg(e)}</td></tr>`;
+  }
+}
+
+// ---------- flags ----------
+$("fBVT").onchange = e => runTx("Accept BVT: " + (e.target.checked ? "yes" : "no"), () => wallet.setConsentBVT(e.target.checked), refresh);
+$("fRelay").onchange = e => runTx("Transit relay: " + (e.target.checked ? "yes" : "no"), () => wallet.setAcceptRelay(e.target.checked), refresh);
+$("fExt").onchange = e => runTx("External relay: " + (e.target.checked ? "yes" : "no"), () => wallet.setAcceptExternal(e.target.checked), refresh);
+
+// ---------- tabs ----------
+$("tabs").onclick = e => {
+  const t = e.target.dataset?.t; if (!t) return;
+  for (const b of $("tabs").children) b.classList.toggle("on", b.dataset.t === t);
+  for (const p of document.querySelectorAll("[data-p]")) p.classList.toggle("hide", p.dataset.p !== t);
+};
+$("payViaOn").onchange = () => { $("payVia").classList.toggle("hide", !$("payViaOn").checked); previewPay(); };
+
+// destination: if it is an owner account, use its wallet
+async function resolveWallet(a) {
+  a = a.trim();
+  if (!ethers.isAddress(a)) throw new Error("Invalid address");
+  const code = await provider.getCode(a);
+  if (code !== "0x") return a;
+  const w = await factory.walletOf(a);
+  if (w === ZERO) throw new Error("That account has no Bora wallet");
+  return w;
+}
+
+// ---------- payment preview ----------
+let prevTimer;
+for (const id of ["payTo", "payAmt", "payRate", "payVia", "payGas"]) $(id).oninput = () => { clearTimeout(prevTimer); prevTimer = setTimeout(previewPay, 400); };
+async function previewPay() {
+  const out = $("payPrev");
+  try {
+    if (!wallet || !$("payTo").value.trim()) { out.textContent = "Enter a destination and an amount."; return; }
+    const to = await resolveWallet($("payTo").value);
+    const amt = parseAmt($("payAmt").value), bps = toBps($("payRate").value), gas = parseAmt($("payGas").value);
+    const t = await readWallet(to);
+    if (t.owner === ZERO) throw new Error("The destination wallet is not initialized");
+    if (bps === 0) { out.innerHTML = `Free transfer: ${fmt(amt + gas)} leaves, with no fee or link.`; return; }
+    const bvt = state.bvt && t.bvt && state.V < t.V && t.rate > 0n;
+    const rate = bvt && BigInt(bps) > t.rate ? t.rate : BigInt(bps);
+    const fee = amt * rate / 10000n;
+    const link = bvt ? amt + 2n * fee : amt;
+    let via = "";
+    if ($("payViaOn").checked) {
+      const r = await resolveWallet($("payVia").value);
+      const rs = await readWallet(r);
+      via = rs.rel ? ` Through relay ${short(r)}.` : ` <span class="bad">Relay ${short(r)} does not accept transit.</span>`;
+    }
+    out.innerHTML =
+      `<b>${bvt ? "BVT" : "FVT"}</b> at ${pct(rate)}${bvt && rate < BigInt(bps) ? ` (capped at the destination's public rate)` : ""}. ` +
+      `Fee ${fmt(fee)}. ${fmt(amt + fee + gas)} leaves your B.<br>` +
+      `Your Lo rises by ${fmt(link)}; your V ${bvt ? "rises" : "drops"} by ${fmt(fee)}.${via}` +
+      (fee === 0n ? ` <span class="bad">The fee rounds to 0: the contract rejects it.</span>` : "") +
+      (amt + fee + gas > state.B ? ` <span class="bad">Your B is not enough.</span>` : "");
+  } catch (e) { out.innerHTML = `<span class="bad">${errMsg(e)}</span>`; }
+}
+
+for (const id of ["extRelay", "extAmt", "extRate", "extGas"]) $(id).oninput = () => { clearTimeout(prevTimer); prevTimer = setTimeout(previewExt, 400); };
+async function previewExt() {
+  const out = $("extPrev");
+  try {
+    if (!wallet || !$("extRelay").value.trim()) { out.textContent = "Choose an external relay."; return; }
+    const r = await resolveWallet($("extRelay").value);
+    const rs = await readWallet(r);
+    const amt = parseAmt($("extAmt").value), bps = BigInt(toBps($("extRate").value)), gas = parseAmt($("extGas").value);
+    const fee = amt * bps / 10000n;
+    let cutRate = 2n * rs.rate; if (cutRate > 10000n) cutRate = 10000n;
+    const cut = fee * cutRate / 10000n;
+    out.innerHTML = (rs.ext ? "" : `<span class="bad">That relay does not accept external payments.</span><br>`) +
+      `Fee ${fmt(fee)}; the relay takes ${fmt(cut)} (${pct(cutRate)} of the fee). ${fmt(amt + fee + gas)} leaves your B and ${fmt(amt)} arrives outside.`;
+  } catch (e) { out.innerHTML = `<span class="bad">${errMsg(e)}</span>`; }
+}
+
+// ---------- actions ----------
+$("btnPay").onclick = async () => {
+  try {
+    const to = await resolveWallet($("payTo").value);
+    const via = $("payViaOn").checked ? await resolveWallet($("payVia").value) : ZERO;
+    const amt = parseAmt($("payAmt").value), bps = toBps($("payRate").value), gas = parseAmt($("payGas").value);
+    await runTx(`Pay ${fmt(amt)} to ${short(to)} at ${bps / 100}%${via !== ZERO ? " via " + short(via) : ""}`,
+      () => wallet.send(to, amt, bps, via, gas), refresh);
+  } catch (e) { alertLog(errMsg(e)); }
+};
+$("btnExt").onclick = async () => {
+  try {
+    const relay = await resolveWallet($("extRelay").value);
+    const to = $("extTo").value.trim();
+    if (!ethers.isAddress(to)) throw new Error("Invalid external address");
+    const amt = parseAmt($("extAmt").value), bps = toBps($("extRate").value), gas = parseAmt($("extGas").value);
+    await runTx(`External payment ${fmt(amt)} to ${short(to)} via ${short(relay)}`,
+      () => wallet.sendExternal(relay, to, amt, bps, gas), refresh);
+  } catch (e) { alertLog(errMsg(e)); }
+};
+$("btnDep").onclick = () => { const v = parseAmt($("depAmt").value); runTx(`Deposit ${fmt(v)}`, () => wallet.deposit({ value: v }), refresh); };
+$("btnWd").onclick = () => { const v = parseAmt($("wdAmt").value); runTx(`Withdraw ${fmt(v)}`, () => wallet.withdraw(v), refresh); };
+$("btnDist").onclick = async () => {
+  try {
+    const target = $("distWallet").value.trim() ? await resolveWallet($("distWallet").value) : myWalletAddr;
+    const c = new ethers.Contract(target, WALLET_ABI, signer);
+    await runTx(`Pending distribution of ${short(target)}`, () => c.distribute(myWalletAddr), refresh);
+  } catch (e) { alertLog(errMsg(e)); }
+};
+
+// ---------- transaction log ----------
+function alertLog(msg) {
+  const d = document.createElement("div");
+  d.className = "log-item bad"; d.textContent = msg;
+  $("log").prepend(d);
+}
+function describe(p, addr) {
+  const a = p.args, w = short(addr);
+  switch (p.name) {
+    case "Sent": return `${w} sent ${fmt(a.amount)} to ${short(a.to)} · ${a.bvt ? "BVT" : "FVT"} ${pct(a.rate)} · fee ${fmt(a.fee)} · link ${fmt(a.inn)}${a.via !== ZERO ? " · via " + short(a.via) : ""}`;
+    case "Relayed": return `${w} relayed ${fmt(a.amount)} from ${short(a.src)} to ${short(a.to)}`;
+    case "ExternalSent": return `${w} paid ${fmt(a.amount)} outside to ${short(a.to)} via ${short(a.relay)} · fee ${fmt(a.fee)}`;
+    case "ExternalPaid": return `${w} (relay) delivered ${fmt(a.amount)} to ${short(a.to)} · cut ${fmt(a.cut)}`;
+    case "ShareSent": return `${w} distributed ${fmt(a.share)} to ${short(a.emisor)} (${a.byCredit ? "by credit" : "bootstrap"})`;
+    case "ShareReceived": return `${w} received ${fmt(a.share)}: ${fmt(a.toB)} to B, ${fmt(a.toBp)} to B'`;
+    case "Credited": return `${w} credited ${fmt(a.credit)} to ${short(a.emisor)} · credited rate ${pctOne(a.newRate)}`;
+    case "Distributed": return `${w} distributed a pool of ${fmt(a.pool)} among ${a.processed} emitters · reward ${fmt(a.reward)}`;
+    case "Deposited": return `${w} received a deposit of ${fmt(a.amount)}`;
+    case "Withdrawn": return `${w} withdrew ${fmt(a.amount)}`;
+    case "FlagsChanged": return `${w} BVT ${a.consentBVT ? "yes" : "no"} · relay ${a.acceptRelay ? "yes" : "no"} · external ${a.acceptExternal ? "yes" : "no"}`;
+    case "WalletCreated": return `Wallet ${short(a.wallet)} created for ${short(a.owner)}`;
+  }
+  return p.name;
+}
+async function runTx(label, fn, after) {
+  const d = document.createElement("div");
+  d.className = "log-item";
+  d.innerHTML = `<b>${label}</b> · <span class="muted">waiting for signature…</span>`;
+  $("log").prepend(d);
+  try {
+    const tx = await fn();
+    d.innerHTML = `<b>${label}</b> · <span class="muted">sent <span class="mono">${tx.hash}</span></span>`;
+    const r = await tx.wait();
+    const price = r.gasPrice ?? r.effectiveGasPrice ?? 0n;
+    const events = [];
+    for (const l of r.logs) {
+      let p = null;
+      try { p = wIface.parseLog(l); } catch {}
+      if (!p) try { p = fIface.parseLog(l); } catch {}
+      if (p) events.push(`<li>${describe(p, l.address)}</li>`);
+    }
+    d.innerHTML =
+      `<b>${label}</b> · <span class="${r.status === 1 ? "ok" : "bad"}">${r.status === 1 ? "confirmed" : "failed"}</span><br>` +
+      `<span class="muted">gas used ${r.gasUsed.toLocaleString("en")} · price ${ethers.formatUnits(price, "gwei")} gwei · cost ${ethers.formatEther(r.gasUsed * price)} ETH (excluding the L1 data fee)</span>` +
+      `<br><span class="mono muted">${tx.hash}</span>` +
+      (events.length ? `<ul>${events.join("")}</ul>` : "");
+    if (after) await after();
+  } catch (e) {
+    d.innerHTML = `<b>${label}</b> · <span class="bad">${errMsg(e)}</span>`;
+    if (after) try { await after(); } catch {}
+  }
+}
+
+loadCfg();
+</script>
+</body>
+</html>
